@@ -1,6 +1,6 @@
 # 番茄钟 1.1.0 发布说明
 
-[公开仓库](https://github.com/Rookiei1/pomodoro) 的默认分支是 `main`。使用 XcodeGen 生成 `Pomodoro.xcodeproj` 和共享方案 `Pomodoro`。GitHub Actions 使用 macos-26、Xcode 26.6、iOS 26 系列 SDK、Ruby 3.3 与 fastlane 2.241.0。支持 iOS 17 及以上的 iPhone。
+[公开仓库](https://github.com/Rookiei1/pomodoro) 的默认分支是 `main`。使用 XcodeGen 生成 `Pomodoro.xcodeproj` 和共享方案 `Pomodoro`。TestFlight 上传使用 macos-26、Xcode 26.6、iOS 26 系列 SDK、Ruby 3.3 与 fastlane 2.241.0。模拟器测试和 [Release 编译检查](https://github.com/Rookiei1/pomodoro/actions/workflows/verify-release.yml) 使用 macos-15 和 Xcode 26.3，独立于签名流程。支持 iOS 17 及以上的 iPhone。
 
 ## Apple 注册
 

@@ -28,7 +28,7 @@ concurrency:
 jobs:
   test:
     name: Unit tests on iOS Simulator
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -45,11 +45,11 @@ jobs:
             exit 1
           fi
 
-      - name: Select Xcode 26.6
+      - name: Select Xcode 26.3
         shell: bash
         run: |
           set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode_26.6.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk iphonesimulator --show-sdk-version
@@ -83,7 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/logs
-          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for runtime in data["devices"].values() for d in runtime if d.get("isAvailable") and "iPhone" in d.get("name","")))')"
+          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(min((d for runtime in data["devices"].values() for d in runtime if d.get("isAvailable") and "iPhone" in d.get("name","")), key=lambda d: d["name"] not in ("iPhone 16", "iPhone 17"))["udid"])')"
           xcrun simctl boot "$DEVICE_ID" || true
           xcodebuild test \
             -project Pomodoro.xcodeproj \
