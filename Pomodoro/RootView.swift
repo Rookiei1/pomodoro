@@ -1,95 +1,125 @@
 import SwiftUI
+import Combine
 
-enum AppTab: String, Hashable {
-    case focus
-    case stats
-    case settings
+enum AppTab: String, Identifiable {
+    case focus, stats, settings, skins
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .focus: "专注"
+        case .stats: "专注统计"
+        case .settings: "计时设置"
+        case .skins: "我的伙伴"
+        }
+    }
+}
+
+extension PomodoroStore {
+    var theme: Companion { Companion.find(skin) }
 }
 
 struct RootView: View {
     @ObservedObject var store: PomodoroStore
-    @State private var tab: AppTab
+    @State private var page: AppTab?
     @Environment(\.scenePhase) private var scenePhase
+    private let ticks = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    init(store: PomodoroStore, initialTab: AppTab = .focus) {
+    init(store: PomodoroStore, initialTab: AppTab) {
         self.store = store
-        _tab = State(initialValue: initialTab)
+        _page = State(initialValue: initialTab == .focus ? nil : initialTab)
     }
 
     var body: some View {
-        Group {
-            switch tab {
-            case .focus:
-                FocusTimerView(store: store)
-            case .stats:
-                StatsHistoryView(store: store)
-            case .settings:
-                SettingsView(store: store)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            PomodoroTabBar(tab: $tab, activePhase: store.phase)
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-                .background(PomodoroTheme.background)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(PomodoroTheme.line.opacity(0.6))
-                        .frame(height: 0.5)
+        FocusTimerView(store: store, page: $page)
+            .background(store.theme.background.ignoresSafeArea())
+            .tint(store.theme.accent)
+            .preferredColorScheme(.light)
+            .sheet(item: $page) { item in
+                NavigationStack {
+                    Group {
+                        switch item {
+                        case .skins: Wardrobe(store: store)
+                        case .stats: StatsHistoryView(store: store)
+                        case .settings: SettingsView(store: store)
+                        case .focus: EmptyView()
+                        }
+                    }
+                    .background(store.theme.background.ignoresSafeArea())
+                    .navigationTitle(item.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { page = nil }.accessibilityIdentifier("tab-focus")
+                        }
+                    }
                 }
-        }
-        .background(PomodoroTheme.background.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                store.tick(at: Date())
+                .tint(store.theme.accent)
+                .presentationDragIndicator(.visible)
             }
-        }
+            .onOpenURL { url in
+                guard url.scheme == "rookiepomodoro" else { return }
+                page = url.host == "stats" ? .stats : (url.host == "skins" ? .skins : nil)
+                store.tick()
+            }
+            .onReceive(ticks) { date in
+                if scenePhase == .active { store.tick(at: date) }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if phase == .active {
+                    store.tick()
+                    PomodoroFeedback.updateIdleTimer(isRunning: store.isRunning, keepAwake: store.settings.keepScreenAwake)
+                    if store === TimerRuntime.store {
+                        TimerRuntime.refresh()
+                    }
+                }
+            }
     }
 }
 
-struct PomodoroTabBar: View {
-    @Binding var tab: AppTab
-    var activePhase: PomodoroPhase
+struct Wardrobe: View {
+    @ObservedObject var store: PomodoroStore
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: 0) {
-            tabButton(.focus, title: "专注", symbol: "timer")
-            tabButton(.stats, title: "统计", symbol: "chart.bar.xaxis")
-            tabButton(.settings, title: "设置", symbol: "slider.horizontal.3")
-        }
-    }
-
-    private func tabButton(_ item: AppTab, title: String, symbol: String) -> some View {
-        let selected = (tab == item)
-        let accent = PomodoroTheme.accent(for: activePhase)
-        return Button {
-            tab = item
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 20, weight: selected ? .semibold : .regular))
-                    .frame(height: 24)
-                    .overlay(alignment: .topTrailing) {
-                        if selected {
-                            Circle()
-                                .fill(accent)
-                                .frame(width: 5, height: 5)
-                                .offset(x: 7, y: -2)
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                      count: textSize.isAccessibilitySize ? 2 : 3), spacing: 14) {
+                ForEach(Companion.all) { skin in
+                    let selected = store.skin == skin.id
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { store.selectSkin(skin.id) }
+                        PomodoroFeedback.triggerSelectionHaptic(enabled: store.settings.hapticsEnabled)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Buddy(skin: skin).padding(.horizontal, 7).accessibilityHidden(true)
+                            Text(skin.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(skin.ink)
+                                .lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                        .padding(.top, 7).padding(.bottom, 14)
+                        .background(skin.background, in: RoundedRectangle(cornerRadius: 22))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 22)
+                                .stroke(selected ? skin.accent : skin.track, lineWidth: selected ? 2.5 : 1)
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if selected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, skin.accent).padding(6)
+                            }
                         }
                     }
-                Text(title)
-                    .font(.caption2.weight(selected ? .semibold : .medium))
+                    .accessibilityIdentifier("skin-" + skin.id)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .buttonStyle(.plain)
+                }
             }
-            .foregroundStyle(selected ? PomodoroTheme.primaryText : PomodoroTheme.faintText)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 50)
-            .contentShape(Rectangle())
+            .padding(20)
+            Text("桌面小组件和实时活动会跟随你的选择。")
+                .font(.footnote).foregroundStyle(store.theme.secondary)
+                .padding(.bottom, 20)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("tab-\(item.rawValue)")
     }
 }

@@ -1,378 +1,247 @@
 import SwiftUI
 
-struct FocusSecondSchedule: TimelineSchedule {
-    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
-        AnySequence { () -> AnyIterator<Date> in
-            var sentNow = false
-            var next = Date(timeIntervalSince1970: floor(startDate.timeIntervalSince1970) + 1.0)
-            return AnyIterator {
-                if !sentNow {
-                    sentNow = true
-                    return startDate
-                }
-                if mode == .lowFrequency {
-                    return nil
-                }
-                let value = next
-                next = value.addingTimeInterval(1.0)
-                return value
-            }
-        }
-    }
-}
-
 struct FocusTimerView: View {
     @ObservedObject var store: PomodoroStore
-    @State private var showingTagPicker = false
+    @Binding var page: AppTab?
     @State private var customTagDraft = ""
-    @State private var showingCustomTagAlert = false
+    @State private var editingTag = false
+    @State private var pendingPhase: PomodoroPhase?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let timerTick = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
+    private var skin: Companion { store.theme }
 
     var body: some View {
-        TimelineView(FocusSecondSchedule()) { context in
-            let _ = context.date
-            let now = Date()
-            let remaining = store.remainingSeconds(at: now)
-            let progress = store.progress(at: now)
-            let accent = PomodoroTheme.accent(for: store.phase)
-            let todaySummary = store.summary(at: now)
-
+        GeometryReader { proxy in
+            let height = proxy.size.height
+            let compact = height < 650
             ScrollView {
-                VStack(spacing: 22) {
-                    headerBar(accent: accent)
-
-                    phaseSelector(accent: accent, now: now)
-
-                    tagPill(accent: accent)
-
-                    timerDial(
-                        remaining: remaining,
-                        progress: progress,
-                        accent: accent
-                    )
-                    .padding(.vertical, 4)
-
-                    cycleDots(accent: accent)
-
-                    controlRow(accent: accent, now: now)
-
-                    todayFooterCard(summary: todaySummary, accent: accent)
+                VStack(spacing: 0) {
+                    header
+                    Spacer(minLength: 14)
+                    phaseSelector
+                    Spacer(minLength: 8)
+                    character(side: min(proxy.size.width * 0.64, max(155, height * 0.31)))
+                    clock(compact: compact)
+                    tagMenu
+                    Spacer(minLength: 28)
+                    controls
+                    Spacer(minLength: 22)
+                    cycle
+                    Spacer(minLength: 15)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
-                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, minHeight: height)
+                .padding(.horizontal, compact ? 20 : 26)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
         }
-        .onReceive(timerTick) { now in
-            store.tick(at: now)
-        }
-        .alert("自定义专注标签", isPresented: $showingCustomTagAlert) {
+        .foregroundStyle(skin.ink)
+        .alert("自定义专注标签", isPresented: $editingTag) {
             TextField("例如：背单词、写方案", text: $customTagDraft)
             Button("取消", role: .cancel) {}
             Button("确定") {
                 let trimmed = customTagDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    store.selectedTag = String(trimmed.prefix(16))
-                }
+                if !trimmed.isEmpty { store.selectedTag = String(trimmed.prefix(16)) }
             }
-        } message: {
-            Text("输入当前专注事项的名称（最多 16 个字）")
+        }
+        .confirmationDialog("切换后会放弃这段计时", isPresented: Binding(
+            get: { pendingPhase != nil }, set: { if !$0 { pendingPhase = nil } }
+        ), titleVisibility: .visible, presenting: pendingPhase) { phase in
+            Button("切换到\(phase.title)", role: .destructive) { store.selectPhase(phase) }
+            Button("取消", role: .cancel) {}
         }
     }
 
-    private func headerBar(accent: Color) -> some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 8, height: 8)
-                    Text("POMODORO")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .tracking(3)
-                        .foregroundStyle(PomodoroTheme.secondaryText)
+    private var header: some View {
+        let stats = store.summary()
+        return HStack(spacing: 6) {
+            Button { page = .stats } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chart.bar.fill").foregroundStyle(skin.accent)
+                    Text("今日 \(stats.todayMinutes) 分钟").monospacedDigit()
+                    Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(skin.secondary)
                 }
-                Text(store.phase.subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(PomodoroTheme.faintText)
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
             }
+            .accessibilityIdentifier("tab-stats")
             Spacer()
-            Text("第 \(store.completedFocusInCycle + 1) / \(store.settings.longBreakInterval) 轮")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(PomodoroTheme.secondaryText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(PomodoroTheme.card)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(PomodoroTheme.line, lineWidth: 0.75)
-                )
+            Button { page = .skins } label: {
+                Image(systemName: "tshirt").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("更换皮肤")
+            .accessibilityIdentifier("tab-skins")
+            Button { page = .settings } label: {
+                Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("计时设置")
+            .accessibilityIdentifier("tab-settings")
         }
-    }
-
-    private func phaseSelector(accent: Color, now: Date) -> some View {
-        HStack(spacing: 8) {
-            ForEach(PomodoroPhase.allCases) { item in
-                let isSelected = (store.phase == item)
-                Button {
-                    if store.phase != item {
-                        store.selectPhase(item, at: now)
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.symbolName)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(item.title)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                    }
-                    .foregroundStyle(isSelected ? Color.white : PomodoroTheme.secondaryText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isSelected ? accent.opacity(0.24) : PomodoroTheme.card)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(isSelected ? accent.opacity(0.8) : PomodoroTheme.line.opacity(0.6), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("phase-\(item.rawValue)")
+        .font(.system(size: 21, weight: .medium))
+        .buttonStyle(.plain)
+        .padding(.top, 6)
+        .overlay(alignment: .bottomLeading) {
+            if store.lastSaveFailed {
+                Text("本次更改未保存，请检查可用空间").font(.caption).foregroundStyle(.red).offset(y: 15)
             }
         }
     }
 
-    private func tagPill(accent: Color) -> some View {
-        VStack(spacing: 10) {
-            Menu {
-                ForEach(PomodoroFormat.presetTags, id: \.self) { tag in
-                    Button {
-                        store.selectedTag = tag
-                    } label: {
-                        HStack {
-                            Text(tag)
-                            if store.selectedTag == tag {
-                                Image(systemName: "checkmark")
+    private var phaseSelector: some View {
+        HStack(spacing: 0) {
+            ForEach(PomodoroPhase.allCases) { item in
+                let selected = store.phase == item
+                Button {
+                    guard !selected else { return }
+                    if store.phaseStartedAt != nil { pendingPhase = item } else { store.selectPhase(item) }
+                } label: {
+                    Text(item.title)
+                        .font(.subheadline.weight(selected ? .bold : .medium))
+                        .foregroundStyle(selected ? skin.ink : skin.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background {
+                            if selected {
+                                Capsule().fill(.white).shadow(color: skin.ink.opacity(0.09), radius: 3, y: 2)
                             }
                         }
-                    }
+                        .contentShape(Capsule())
                 }
-                Divider()
-                Button {
-                    customTagDraft = store.selectedTag
-                    showingCustomTagAlert = true
-                } label: {
-                    Label("自定义标签…", systemImage: "pencil")
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "tag.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(accent)
-                    Text(store.selectedTag)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(PomodoroTheme.primaryText)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(PomodoroTheme.secondaryText)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(PomodoroTheme.card)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(PomodoroTheme.line, lineWidth: 0.75)
-                )
+                .accessibilityIdentifier("phase-" + item.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            .accessibilityIdentifier("tag-selector")
         }
+        .buttonStyle(.plain)
+        .padding(4)
+        .frame(maxWidth: 280)
+        .background(skin.track, in: Capsule())
     }
 
-    private func timerDial(remaining: Int, progress: Double, accent: Color) -> some View {
-        ZStack {
-            Circle()
-                .stroke(PomodoroTheme.cardElevated, lineWidth: 14)
+    private func character(side: CGFloat) -> some View {
+        Button { page = .skins } label: {
+            ZStack {
+                Image(systemName: "sparkle")
+                    .font(.system(size: side * 0.10, weight: .medium))
+                    .foregroundStyle(Color(rgb: 0xF5B63D))
+                    .offset(x: -side * 0.49, y: -side * 0.14)
+                Image(systemName: store.phase == .focus ? "music.note" : "zzz")
+                    .font(.system(size: side * 0.105, weight: .bold))
+                    .rotationEffect(.degrees(12))
+                    .foregroundStyle(skin.accent)
+                    .offset(x: side * 0.45, y: -side * 0.29)
+                Image(systemName: "sparkle")
+                    .foregroundStyle(Color(rgb: 0xF5B63D))
+                    .offset(x: side * 0.5, y: side * 0.18)
+                Buddy(skin: skin)
+                    .frame(width: side, height: side)
+                    .id(skin.id)
+                    .transition(.opacity)
+                    .phaseAnimator([false, true]) { view, up in
+                        view.offset(y: up && store.isRunning && !reduceMotion ? -5 : 0)
+                    } animation: { _ in .easeInOut(duration: 1.9) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("轻点更换伙伴")
+    }
 
-            Circle()
-                .trim(from: 0, to: max(0.005, CGFloat(progress)))
-                .stroke(
-                    AngularGradient(
-                        gradient: Gradient(colors: [accent.opacity(0.75), accent]),
-                        center: .center,
-                        startAngle: .degrees(-90),
-                        endAngle: .degrees(270)
-                    ),
-                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .animation(.easeOut(duration: 0.25), value: progress)
-
-            VStack(spacing: 10) {
-                Text(store.isRunning ? "进行中" : "已就绪")
-                    .font(.caption.weight(.semibold))
-                    .tracking(2)
-                    .foregroundStyle(store.isRunning ? accent : PomodoroTheme.secondaryText)
-
+    private func clock(compact: Bool) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            let remaining = store.remainingSeconds(at: tick.date)
+            VStack(spacing: 8) {
                 Text(PomodoroFormat.clockString(seconds: remaining))
-                    .font(.system(size: 64, weight: .light, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(PomodoroTheme.primaryText)
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
+                    .font(.system(size: compact ? 82 : 96, weight: .bold, design: .rounded))
+                    .monospacedDigit().tracking(-3)
+                    .lineLimit(1).minimumScaleFactor(0.55)
+                    .contentTransition(.numericText(countsDown: true))
                     .accessibilityIdentifier("countdown-label")
-
-                Text("\(store.phase.title) · \(store.totalPhaseSeconds / 60) 分钟")
-                    .font(.footnote)
-                    .foregroundStyle(PomodoroTheme.secondaryText)
-            }
-            .padding(28)
-        }
-        .frame(width: 268, height: 268)
-    }
-
-    private func cycleDots(accent: Color) -> some View {
-        HStack(spacing: 10) {
-            ForEach(0..<store.settings.longBreakInterval, id: \.self) { index in
-                let completed = index < store.completedFocusInCycle
-                let current = index == store.completedFocusInCycle && store.phase == .focus
-                Capsule(style: .continuous)
-                    .fill(completed ? accent : (current ? accent.opacity(0.45) : PomodoroTheme.cardElevated))
-                    .frame(width: current ? 24 : 10, height: 10)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(completed || current ? accent.opacity(0.8) : PomodoroTheme.line, lineWidth: 0.75)
-                    )
+                    .accessibilityLabel("剩余 \(remaining / 60) 分 \(remaining % 60) 秒")
+                if store.phaseStartedAt != nil {
+                    ProgressView(value: store.progress(at: tick.date))
+                        .tint(skin.accent).frame(maxWidth: 210)
+                }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("当前周期已完成 \(store.completedFocusInCycle) 个番茄，每 \(store.settings.longBreakInterval) 个番茄长休一次")
     }
 
-    private func controlRow(accent: Color, now: Date) -> some View {
-        HStack(spacing: 14) {
+    private var tagMenu: some View {
+        Menu {
+            ForEach(PomodoroFormat.presetTags, id: \.self) { tag in
+                Button { store.selectedTag = tag } label: {
+                    if store.selectedTag == tag { Label(tag, systemImage: "checkmark") }
+                    else { Text(tag) }
+                }
+            }
+            Divider()
             Button {
-                store.resetCurrentPhase(at: now)
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(PomodoroTheme.secondaryText)
-                    .frame(width: 54, height: 54)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(PomodoroTheme.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(PomodoroTheme.line, lineWidth: 0.75)
-                    )
+                customTagDraft = store.selectedTag
+                editingTag = true
+            } label: { Label("自定义标签", systemImage: "pencil") }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "tag.fill").font(.caption).foregroundStyle(skin.accent)
+                Text(store.selectedTag).font(.subheadline.weight(.medium)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.bold())
             }
-            .buttonStyle(.plain)
+            .foregroundStyle(skin.secondary)
+            .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("tag-selector")
+        .disabled(store.phase != .focus)
+        .overlay {
+            if store.phase != .focus {
+                Text(store.phase == .shortBreak ? "让眼睛放松一下" : "伸个懒腰，喝点水")
+                    .font(.subheadline).foregroundStyle(skin.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44).background(skin.background)
+            }
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 14) {
+            Button { store.resetCurrentPhase() } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .frame(width: 54, height: 54).background(skin.card, in: Circle())
+            }
             .accessibilityLabel("重置当前阶段")
             .accessibilityIdentifier("reset-button")
-
-            Button {
-                store.toggle(at: now)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: store.isRunning ? "pause.fill" : "play.fill")
-                        .font(.system(size: 18, weight: .bold))
-                    Text(store.isRunning ? "暂停" : (store.pausedRemainingSeconds < store.totalPhaseSeconds ? "继续\(store.phase.title)" : "开始\(store.phase.title)"))
-                        .font(.headline.weight(.semibold))
+            Button { store.toggle() } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: store.isRunning ? "pause.fill" : "play.fill").font(.body.bold())
+                    Text(store.isRunning ? "暂停" : (store.phaseStartedAt == nil ? "开始" : "继续") + store.phase.title)
+                        .font(.headline.bold()).lineLimit(1).minimumScaleFactor(0.65)
                 }
-                .foregroundStyle(Color.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(accent)
-                )
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .foregroundStyle(.white)
+                .background(skin.accent, in: Capsule())
+                .shadow(color: skin.accent.opacity(0.18), radius: 9, y: 5)
             }
-            .buttonStyle(.plain)
             .accessibilityIdentifier("primary-toggle-button")
-
-            Button {
-                store.skipPhase(at: now)
-            } label: {
+            Button { store.skipPhase() } label: {
                 Image(systemName: "forward.end.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(PomodoroTheme.secondaryText)
-                    .frame(width: 54, height: 54)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(PomodoroTheme.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(PomodoroTheme.line, lineWidth: 0.75)
-                    )
+                    .frame(width: 54, height: 54).background(skin.card, in: Circle())
             }
-            .buttonStyle(.plain)
             .accessibilityLabel("跳过当前阶段")
             .accessibilityIdentifier("skip-button")
         }
+        .font(.title3.weight(.semibold))
+        .buttonStyle(.plain)
+        .frame(maxWidth: 360)
     }
 
-    private func todayFooterCard(summary: FocusSummary, accent: Color) -> some View {
-        HStack(spacing: 0) {
-            footerStatItem(
-                title: "今日番茄",
-                value: "\(summary.todayCount)",
-                unit: "个",
-                accent: accent
-            )
-            Divider()
-                .frame(height: 32)
-                .overlay(PomodoroTheme.line)
-            footerStatItem(
-                title: "今日专注",
-                value: "\(summary.todayMinutes)",
-                unit: "分钟",
-                accent: PomodoroTheme.primaryText
-            )
-            Divider()
-                .frame(height: 32)
-                .overlay(PomodoroTheme.line)
-            footerStatItem(
-                title: "连续专注",
-                value: "\(summary.streakDays)",
-                unit: "天",
-                accent: PomodoroTheme.shortBreakAccent
-            )
-        }
-        .padding(.vertical, 14)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(PomodoroTheme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(PomodoroTheme.line, lineWidth: 0.75)
-        )
-    }
-
-    private func footerStatItem(title: String, value: String, unit: String, accent: Color) -> some View {
-        VStack(spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value)
-                    .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(accent)
-                Text(unit)
-                    .font(.caption2)
-                    .foregroundStyle(PomodoroTheme.secondaryText)
+    private var cycle: some View {
+        let total = store.settings.longBreakInterval
+        let completed = store.phase == .longBreak && store.completedFocusInCycle == 0 ? total : store.completedFocusInCycle
+        return HStack(spacing: 7) {
+            ForEach(0..<total, id: \.self) { index in
+                let current = store.phase == .focus && index == completed
+                Capsule().fill(index < completed || current ? skin.accent : skin.ink.opacity(0.15))
+                    .frame(width: current ? 21 : 8, height: 8)
             }
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(PomodoroTheme.faintText)
+            Text("\(min(total, completed + (store.phase == .focus ? 1 : 0))) / \(total)")
+                .monospacedDigit().font(.caption.weight(.semibold))
+                .foregroundStyle(skin.secondary).padding(.leading, 4)
         }
-        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("本组已完成 \(completed) 个番茄，每 \(total) 个长休一次")
     }
 }

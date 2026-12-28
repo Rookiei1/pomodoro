@@ -7,8 +7,10 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "1"
+    POMODORO_WIDGET_PROFILE: "match AppStore com.rookiei1.pomodoro.widgets"
+    TIMELINE_GROUP: "NGV55K28X8.com.rookiei1.pomodoro.timeline"
     POMODORO_PROFILE: "match AppStore com.rookiei1.pomodoro"
 targets:
   Pomodoro:
@@ -16,6 +18,10 @@ targets:
     platform: iOS
     sources:
       - path: Pomodoro
+      - path: Shared
+    dependencies:
+      - target: PomodoroWidgets
+        embed: true
     info:
       path: Pomodoro/Info.plist
       properties:
@@ -24,6 +30,11 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: zh-Hans
         ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
+        TimelineAccessGroup: $(TIMELINE_GROUP)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.rookiei1.pomodoro
+            CFBundleURLSchemes: [rookiepomodoro]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rookiei1.pomodoro
@@ -35,7 +46,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
-        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        CODE_SIGN_ENTITLEMENTS: Timeline.entitlements
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -49,6 +60,36 @@ targets:
       testTargets:
         - PomodoroTests
         - PomodoroUITests
+  PomodoroWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: 番茄钟
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh-Hans
+        TimelineAccessGroup: $(TIMELINE_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rookiei1.pomodoro.widgets
+        PRODUCT_NAME: PomodoroWidgets
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SDKROOT: iphoneos
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+        CODE_SIGN_ENTITLEMENTS: Timeline.entitlements
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution"
+        PROVISIONING_PROFILE_SPECIFIER: "$(POMODORO_WIDGET_PROFILE)"
   PomodoroTests:
     type: bundle.unit-test
     platform: iOS

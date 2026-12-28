@@ -8,9 +8,24 @@
 	<string>番茄钟</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.rookiei1.pomodoro</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>rookiepomodoro</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>TimelineAccessGroup</key>
+	<string>$(TIMELINE_GROUP)</string>
 </dict>
 </plist>

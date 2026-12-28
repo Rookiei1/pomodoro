@@ -3,6 +3,8 @@ import Foundation
 
 private struct PersistedPomodoroState: Codable {
     var version: Int
+    var skin: String?
+    var activeDuration: Int?
     var phase: PomodoroPhase
     var isRunning: Bool
     var phaseStartedAt: Date?
@@ -29,6 +31,33 @@ enum PomodoroFiles {
 }
 
 final class PomodoroStore: ObservableObject {
+    @Published private(set) var skin = "tomato"
+    @Published private(set) var activeDuration: Int?
+    var onSave: ((TimerSnapshot) -> Void)?
+    private var restoring = false
+    private var reconciling = false
+
+    func selectSkin(_ id: String) {
+        guard id != skin else { return }
+        skin = id
+        save()
+    }
+
+    func widgetSnapshot(at now: Date = Date(), calendar: Calendar = .current) -> TimerSnapshot {
+        let stats = summary(at: now, calendar: calendar)
+        return TimerSnapshot(
+            skin: skin, phase: phase, deadline: targetEndAt,
+            seconds: pausedRemainingSeconds, duration: totalPhaseSeconds,
+            started: phaseStartedAt != nil, completed: completedFocusInCycle,
+            interval: settings.longBreakInterval, focus: settings.durationSeconds(for: .focus),
+            shortRest: settings.durationSeconds(for: .shortBreak),
+            longRest: settings.durationSeconds(for: .longBreak),
+            autoBreak: settings.autoStartBreaks, autoFocus: settings.autoStartFocus,
+            day: calendar.startOfDay(for: now), minutes: stats.last7Days.map(\.minutes),
+            count: stats.todayCount, streak: stats.streakDays
+        )
+    }
+
     @Published private(set) var phase: PomodoroPhase
     @Published private(set) var isRunning: Bool
     @Published private(set) var phaseStartedAt: Date?
@@ -82,7 +111,7 @@ final class PomodoroStore: ObservableObject {
                 preserveUnreadableFile()
                 save()
             } else {
-                reconcileExpiredTimerOnLaunch(at: now)
+                tick(at: now)
             }
         } else {
             save()
@@ -90,7 +119,7 @@ final class PomodoroStore: ObservableObject {
     }
 
     var totalPhaseSeconds: Int {
-        settings.durationSeconds(for: phase)
+        activeDuration ?? settings.durationSeconds(for: phase)
     }
 
     func remainingSeconds(at now: Date) -> Int {
@@ -115,28 +144,30 @@ final class PomodoroStore: ObservableObject {
         guard !isRunning else { return }
         let remaining = max(1, pausedRemainingSeconds)
         if phaseStartedAt == nil {
+            activeDuration = totalPhaseSeconds
             phaseStartedAt = now
         }
         let end = now.addingTimeInterval(TimeInterval(remaining))
         targetEndAt = end
         isRunning = true
         save()
-        if settings.notificationsEnabled {
-            PomodoroFeedback.requestNotificationPermissionIfNeeded()
-        }
-        PomodoroFeedback.schedulePhaseEndNotification(
-            phase: phase,
-            tag: selectedTag,
-            targetEnd: end,
-            enabled: settings.notificationsEnabled
-        )
+        if !reconciling { refreshNotification() }
+        guard !reconciling else { return }
         PomodoroFeedback.triggerSelectionHaptic(enabled: settings.hapticsEnabled)
         PomodoroFeedback.updateIdleTimer(isRunning: true, keepAwake: settings.keepScreenAwake)
     }
 
+    func refreshNotification() {
+        guard let end = targetEndAt, isRunning else { return }
+        PomodoroFeedback.schedulePhaseEndNotification(
+            phase: phase, tag: selectedTag, targetEnd: end, enabled: settings.notificationsEnabled
+        )
+    }
+
     func pause(at now: Date = Date()) {
         guard isRunning else { return }
-        pausedRemainingSeconds = max(1, remainingSeconds(at: now))
+        guard remainingSeconds(at: now) > 0 else { tick(at: now); return }
+        pausedRemainingSeconds = remainingSeconds(at: now)
         targetEndAt = nil
         isRunning = false
         save()
@@ -157,6 +188,7 @@ final class PomodoroStore: ObservableObject {
         let _ = now
         isRunning = false
         phaseStartedAt = nil
+        activeDuration = nil
         targetEndAt = nil
         pausedRemainingSeconds = settings.durationSeconds(for: phase)
         save()
@@ -170,6 +202,7 @@ final class PomodoroStore: ObservableObject {
         isRunning = false
         phase = newPhase
         phaseStartedAt = nil
+        activeDuration = nil
         targetEndAt = nil
         pausedRemainingSeconds = settings.durationSeconds(for: newPhase)
         save()
@@ -187,28 +220,34 @@ final class PomodoroStore: ObservableObject {
     }
 
     func tick(at now: Date = Date()) {
-        guard isRunning, let targetEndAt else { return }
-        if now >= targetEndAt {
-            completeCurrentPhase(at: targetEndAt)
+        guard isRunning, let deadline = targetEndAt, deadline <= now else { return }
+        reconciling = true
+        while isRunning, let end = targetEndAt, end <= now {
+            completeCurrentPhase(at: end)
         }
+        reconciling = false
+        save()
+        PomodoroFeedback.cancelPendingNotification()
+        refreshNotification()
+        PomodoroFeedback.triggerCompletionHaptic(enabled: settings.hapticsEnabled)
+        PomodoroFeedback.updateIdleTimer(isRunning: isRunning, keepAwake: settings.keepScreenAwake)
     }
 
     func updateSettings(_ newSettings: PomodoroSettings, at now: Date = Date()) {
         var clamped = newSettings
         clamped.clamp()
-        let oldDuration = settings.durationSeconds(for: phase)
+        let changesNotification = settings.notificationsEnabled != clamped.notificationsEnabled
         settings = clamped
-        if !isRunning && pausedRemainingSeconds == oldDuration {
+        if phaseStartedAt == nil {
             pausedRemainingSeconds = clamped.durationSeconds(for: phase)
-        } else if !isRunning {
-            pausedRemainingSeconds = min(pausedRemainingSeconds, clamped.durationSeconds(for: phase))
+
         }
         if completedFocusInCycle >= clamped.longBreakInterval {
             completedFocusInCycle = clamped.longBreakInterval - 1
         }
         save()
         PomodoroFeedback.updateIdleTimer(isRunning: isRunning, keepAwake: clamped.keepScreenAwake)
-        let _ = now
+        if changesNotification { refreshNotification() }
     }
 
     func applyPreset(focus: Int, shortBreak: Int, longBreak: Int, at now: Date = Date()) {
@@ -217,10 +256,6 @@ final class PomodoroStore: ObservableObject {
         updated.shortBreakMinutes = shortBreak
         updated.longBreakMinutes = longBreak
         updateSettings(updated, at: now)
-        if !isRunning {
-            pausedRemainingSeconds = settings.durationSeconds(for: phase)
-            save()
-        }
     }
 
     func deleteSession(id: UUID) {
@@ -340,14 +375,15 @@ final class PomodoroStore: ObservableObject {
         sessions = seeded.sorted { $0.endedAt > $1.endedAt }
         completedFocusInCycle = 2
         pausedRemainingSeconds = 18 * 60 + 42
+        phaseStartedAt = now.addingTimeInterval(-378)
         save()
     }
 
     private func advanceToNextPhase(at now: Date, recordFocusSession: Bool) {
-        PomodoroFeedback.cancelPendingNotification()
+        if !reconciling { PomodoroFeedback.cancelPendingNotification() }
 
         if recordFocusSession && phase == .focus {
-            let fullDuration = settings.durationSeconds(for: .focus)
+            let fullDuration = totalPhaseSeconds
             let started = phaseStartedAt ?? now.addingTimeInterval(TimeInterval(-fullDuration))
             let session = CompletedSession(
                 id: UUID(),
@@ -358,28 +394,14 @@ final class PomodoroStore: ObservableObject {
                 endedAt: now
             )
             sessions.insert(session, at: 0)
-            completedFocusInCycle += 1
-            PomodoroFeedback.triggerCompletionHaptic(enabled: settings.hapticsEnabled)
-        } else {
-            PomodoroFeedback.triggerSelectionHaptic(enabled: settings.hapticsEnabled)
         }
-
-        let nextPhase: PomodoroPhase
-        switch phase {
-        case .focus:
-            if completedFocusInCycle >= settings.longBreakInterval {
-                completedFocusInCycle = 0
-                nextPhase = .longBreak
-            } else {
-                nextPhase = .shortBreak
-            }
-        case .shortBreak, .longBreak:
-            nextPhase = .focus
-        }
-
+        let nextPhase = phase.next(
+            completed: &completedFocusInCycle, interval: settings.longBreakInterval, finished: recordFocusSession
+        )
         phase = nextPhase
         isRunning = false
         phaseStartedAt = nil
+        activeDuration = nil
         targetEndAt = nil
         pausedRemainingSeconds = settings.durationSeconds(for: nextPhase)
 
@@ -388,19 +410,14 @@ final class PomodoroStore: ObservableObject {
             start(at: now)
         } else {
             save()
+            guard !reconciling else { return }
             PomodoroFeedback.updateIdleTimer(isRunning: false, keepAwake: settings.keepScreenAwake)
-        }
-    }
-
-    private func reconcileExpiredTimerOnLaunch(at now: Date) {
-        if isRunning, let targetEndAt, now >= targetEndAt {
-            completeCurrentPhase(at: targetEndAt)
         }
     }
 
     private func snapshot() -> PersistedPomodoroState {
         PersistedPomodoroState(
-            version: 1,
+            version: 1, skin: skin, activeDuration: activeDuration,
             phase: phase,
             isRunning: isRunning,
             phaseStartedAt: phaseStartedAt,
@@ -420,10 +437,14 @@ final class PomodoroStore: ObservableObject {
         else {
             return false
         }
+        restoring = true
+        defer { restoring = false }
         var loadedSettings = state.settings
         loadedSettings.clamp()
+        skin = state.skin ?? "tomato"
+        activeDuration = state.phaseStartedAt == nil ? nil : state.activeDuration ?? loadedSettings.durationSeconds(for: state.phase)
         phase = state.phase
-        isRunning = state.isRunning
+        isRunning = state.isRunning && state.targetEndAt != nil
         phaseStartedAt = state.phaseStartedAt
         targetEndAt = state.targetEndAt
         pausedRemainingSeconds = max(1, state.pausedRemainingSeconds)
@@ -435,17 +456,12 @@ final class PomodoroStore: ObservableObject {
     }
 
     private func save() {
+        guard !restoring, !reconciling else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try Self.encoder.encode(snapshot())
-            let temporary = directory.appendingPathComponent("pomodoro_state.json.tmp")
-            try data.write(to: temporary, options: .atomic)
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temporary)
-            } else {
-                try FileManager.default.moveItem(at: temporary, to: fileURL)
-            }
+            try Self.encoder.encode(snapshot()).write(to: fileURL, options: .atomic)
             lastSaveFailed = false
+            onSave?(widgetSnapshot())
         } catch {
             lastSaveFailed = true
         }

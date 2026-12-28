@@ -26,12 +26,12 @@ for runtime, devices in data["devices"].items():
             phones.append(device)
 
 def pick(predicate):
-    for device in phones:
+    for device in sorted(phones,key=lambda d: d.get("state") != "Booted"):
         if predicate(device["name"]):
             return device
     return None
 
-regular = (
+regular = next((d for d in phones if d.get("state") == "Booted"), None) or (
     pick(lambda name: name in {"iPhone 16", "iPhone 17"})
     or pick(lambda name: "Pro" in name and "Max" not in name)
     or (phones[0] if phones else None)
@@ -58,7 +58,7 @@ capture_screen() {
   shift
   xcrun simctl terminate "$UDID" com.rookiei1.pomodoro || true
   xcrun simctl launch "$UDID" com.rookiei1.pomodoro -PomodoroSeedSample "$@"
-  sleep 2
+  sleep 4
   xcrun simctl io "$UDID" screenshot "$OUT/$outfile"
 }
 
@@ -66,5 +66,12 @@ capture_screen "01-focus-timer.png" -PomodoroInitialTab focus
 cp "$OUT/01-focus-timer.png" "$OUT/home-${NAME}.png"
 capture_screen "02-stats-history.png" -PomodoroInitialTab stats
 capture_screen "03-settings.png" -PomodoroInitialTab settings
+
+capture_screen "04-skins.png" -PomodoroInitialTab skins
+capture_screen "05-bunny.png" -PomodoroSkin bunny
+xcrun simctl terminate "$UDID" com.rookiei1.pomodoro || true
+xcrun simctl launch "$UDID" com.rookiei1.pomodoro
+sleep 4
+xcrun simctl io "$UDID" screenshot "$OUT/06-default.png"
 
 find "$OUT" -name '*.png' -print

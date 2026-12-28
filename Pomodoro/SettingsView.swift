@@ -7,14 +7,13 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                header
-
                 presetCard
 
                 durationCard
 
                 behaviorCard
 
+                widgetGuide
                 dataCard
             }
             .padding(.horizontal, 24)
@@ -32,22 +31,11 @@ struct SettingsView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("计时设置")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(PomodoroTheme.primaryText)
-            Text("定制适合你节奏的番茄工作法")
-                .font(.footnote)
-                .foregroundStyle(PomodoroTheme.secondaryText)
-        }
-    }
-
     private var presetCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("快捷预设")
+            Text(store.phaseStartedAt == nil ? "快捷预设" : "快捷预设 · 新时长下轮生效")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PomodoroTheme.primaryText)
+                .foregroundStyle(store.theme.ink)
 
             HStack(spacing: 10) {
                 presetButton(title: "经典番茄", subtitle: "25 / 5 / 15", focus: 25, short: 5, long: 15)
@@ -58,11 +46,11 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(PomodoroTheme.card)
+                .fill(store.theme.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(PomodoroTheme.line, lineWidth: 0.75)
+                .stroke(store.theme.track, lineWidth: 0.75)
         )
     }
 
@@ -76,20 +64,20 @@ struct SettingsView: View {
             VStack(spacing: 4) {
                 Text(title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(active ? Color.white : PomodoroTheme.primaryText)
+                    .foregroundStyle(store.theme.ink)
                 Text(subtitle)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(active ? PomodoroTheme.focusAccent : PomodoroTheme.faintText)
+                    .foregroundStyle(active ? store.theme.accent : store.theme.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(active ? PomodoroTheme.focusAccent.opacity(0.22) : PomodoroTheme.cardElevated)
+                    .fill(active ? store.theme.accent.opacity(0.22) : store.theme.track)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(active ? PomodoroTheme.focusAccent : PomodoroTheme.line, lineWidth: 0.75)
+                    .stroke(active ? store.theme.accent : store.theme.track, lineWidth: 0.75)
             )
         }
         .buttonStyle(.plain)
@@ -99,7 +87,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("时长与周期")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PomodoroTheme.primaryText)
+                .foregroundStyle(store.theme.ink)
 
             stepperRow(
                 title: "专注时长",
@@ -108,7 +96,7 @@ struct SettingsView: View {
                 onIncrement: { adjustSetting { $0.focusMinutes += 5 } }
             )
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             stepperRow(
                 title: "短休时长",
@@ -117,7 +105,7 @@ struct SettingsView: View {
                 onIncrement: { adjustSetting { $0.shortBreakMinutes += 1 } }
             )
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             stepperRow(
                 title: "长休时长",
@@ -126,7 +114,7 @@ struct SettingsView: View {
                 onIncrement: { adjustSetting { $0.longBreakMinutes += 5 } }
             )
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             stepperRow(
                 title: "长休间隔",
@@ -138,11 +126,11 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(PomodoroTheme.card)
+                .fill(store.theme.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(PomodoroTheme.line, lineWidth: 0.75)
+                .stroke(store.theme.track, lineWidth: 0.75)
         )
     }
 
@@ -155,21 +143,21 @@ struct SettingsView: View {
         HStack {
             Text(title)
                 .font(.subheadline)
-                .foregroundStyle(PomodoroTheme.primaryText)
+                .foregroundStyle(store.theme.ink)
             Spacer()
             Text(valueText)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(PomodoroTheme.secondaryText)
+                .foregroundStyle(store.theme.secondary)
                 .padding(.trailing, 8)
             HStack(spacing: 8) {
                 Button(action: onDecrement) {
                     Image(systemName: "minus")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                         .frame(width: 32, height: 32)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(PomodoroTheme.cardElevated)
+                                .fill(store.theme.track)
                         )
                 }
                 .buttonStyle(.plain)
@@ -177,11 +165,11 @@ struct SettingsView: View {
                 Button(action: onIncrement) {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                         .frame(width: 32, height: 32)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(PomodoroTheme.cardElevated)
+                                .fill(store.theme.track)
                         )
                 }
                 .buttonStyle(.plain)
@@ -193,80 +181,98 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("自动化与提醒")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PomodoroTheme.primaryText)
+                .foregroundStyle(store.theme.ink)
 
             Toggle(isOn: binding(for: \.autoStartBreaks)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("专注结束后自动开始休息")
                         .font(.subheadline)
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                     Text("无需手动点击，直接进入短休或长休")
                         .font(.caption2)
-                        .foregroundStyle(PomodoroTheme.faintText)
+                        .foregroundStyle(store.theme.secondary)
                 }
             }
-            .tint(PomodoroTheme.focusAccent)
+            .tint(store.theme.accent)
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             Toggle(isOn: binding(for: \.autoStartFocus)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("休息结束后自动开始专注")
                         .font(.subheadline)
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                     Text("连续循环番茄工作流")
                         .font(.caption2)
-                        .foregroundStyle(PomodoroTheme.faintText)
+                        .foregroundStyle(store.theme.secondary)
                 }
             }
-            .tint(PomodoroTheme.focusAccent)
+            .tint(store.theme.accent)
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             Toggle(isOn: binding(for: \.notificationsEnabled)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("到点本地通知提醒")
                         .font(.subheadline)
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                     Text("锁屏或切到后台时发送完成提醒")
                         .font(.caption2)
-                        .foregroundStyle(PomodoroTheme.faintText)
+                        .foregroundStyle(store.theme.secondary)
                 }
             }
-            .tint(PomodoroTheme.focusAccent)
+            .tint(store.theme.accent)
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             Toggle(isOn: binding(for: \.keepScreenAwake)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("计时期间保持屏幕常亮")
                         .font(.subheadline)
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                     Text("放在桌面作为专注时钟时不自动息屏")
                         .font(.caption2)
-                        .foregroundStyle(PomodoroTheme.faintText)
+                        .foregroundStyle(store.theme.secondary)
                 }
             }
-            .tint(PomodoroTheme.focusAccent)
+            .tint(store.theme.accent)
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             Toggle(isOn: binding(for: \.hapticsEnabled)) {
                 Text("按钮与完成触感反馈")
                     .font(.subheadline)
-                    .foregroundStyle(PomodoroTheme.primaryText)
+                    .foregroundStyle(store.theme.ink)
             }
-            .tint(PomodoroTheme.focusAccent)
+            .tint(store.theme.accent)
         }
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(PomodoroTheme.card)
+                .fill(store.theme.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(PomodoroTheme.line, lineWidth: 0.75)
+                .stroke(store.theme.track, lineWidth: 0.75)
         )
+    }
+
+    private var widgetGuide: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("在主屏幕长按空白处，选择添加小组件，搜索「番茄钟」。可以选计时器或专注统计。")
+                Text("长按锁屏，轻点「自定」添加小组件。开始计时后，支持的设备还会显示实时活动与灵动岛。")
+                if #available(iOS 18.0, *) {
+                    Text("打开控制中心，轻点「＋」添加番茄钟，随时开始或暂停。")
+                }
+            }
+            .font(.footnote).foregroundStyle(store.theme.secondary).padding(.top, 8)
+        } label: {
+            Label("如何添加小组件", systemImage: "square.grid.2x2")
+                .font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(store.theme.ink)
+        .padding(16).background(store.theme.card, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private var dataCard: some View {
@@ -274,23 +280,23 @@ struct SettingsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text("数据与备份")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PomodoroTheme.primaryText)
+                .foregroundStyle(store.theme.ink)
 
             ShareLink(item: jsonString, preview: SharePreview("Pomodoro 专注记录备份.json")) {
                 HStack {
                     Label("导出 JSON 备份", systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(PomodoroTheme.primaryText)
+                        .foregroundStyle(store.theme.ink)
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption)
-                        .foregroundStyle(PomodoroTheme.faintText)
+                        .foregroundStyle(store.theme.secondary)
                 }
                 .padding(.vertical, 6)
             }
             .buttonStyle(.plain)
 
-            Divider().overlay(PomodoroTheme.line)
+            Divider().overlay(store.theme.track)
 
             Button(role: .destructive) {
                 confirmingClear = true
@@ -298,7 +304,7 @@ struct SettingsView: View {
                 HStack {
                     Label("清空历史专注记录", systemImage: "trash")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(PomodoroTheme.focusAccent)
+                        .foregroundStyle(store.theme.accent)
                     Spacer()
                 }
                 .padding(.vertical, 6)
@@ -308,11 +314,11 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(PomodoroTheme.card)
+                .fill(store.theme.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(PomodoroTheme.line, lineWidth: 0.75)
+                .stroke(store.theme.track, lineWidth: 0.75)
         )
     }
 

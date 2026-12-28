@@ -5,17 +5,12 @@ import UserNotifications
 enum PomodoroFeedback {
     private static let notificationID = "com.rookiei1.pomodoro.phase-end"
 
-    static func requestNotificationPermissionIfNeeded() {
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined {
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-            }
-        }
-    }
+    private static var scheduledEnd: Date?
 
     static func schedulePhaseEndNotification(phase: PomodoroPhase, tag: String, targetEnd: Date, enabled: Bool) {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [notificationID])
+        scheduledEnd = enabled ? targetEnd : nil
         guard enabled else { return }
 
         let interval = targetEnd.timeIntervalSinceNow
@@ -35,12 +30,18 @@ enum PomodoroFeedback {
         }
         content.sound = .default
 
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-        let request = UNNotificationRequest(identifier: notificationID, content: content, trigger: trigger)
-        center.add(request, withCompletionHandler: nil)
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            DispatchQueue.main.async {
+                guard granted, scheduledEnd == targetEnd, targetEnd.timeIntervalSinceNow > 0 else { return }
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: targetEnd.timeIntervalSinceNow, repeats: false)
+                let request = UNNotificationRequest(identifier: notificationID, content: content, trigger: trigger)
+                center.add(request, withCompletionHandler: nil)
+            }
+        }
     }
 
     static func cancelPendingNotification() {
+        scheduledEnd = nil
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationID])
     }
 
