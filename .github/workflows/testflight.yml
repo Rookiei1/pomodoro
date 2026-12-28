@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: diagnose reads Apple and the existing certificate; bootstrap prepares this app's profile; release uploads
+        description: diagnose reads Apple and the existing certificate; bootstrap prepares both profiles; release uploads
         type: choice
         options:
           - diagnose
           - bootstrap
           - release
-        default: release
+        default: diagnose
 
 permissions:
   contents: read
@@ -32,6 +32,29 @@ jobs:
       FASTLANE_HIDE_CHANGELOG: "1"
       FASTLANE_OPT_OUT_USAGE: "1"
     steps:
+      - name: Check release prerequisites
+        shell: bash
+        env:
+          READY_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID != '' }}
+          READY_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID != '' }}
+          READY_ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY != '' }}
+          READY_SIGNING_DEPLOY_KEY: ${{ secrets.SIGNING_DEPLOY_KEY != '' }}
+          READY_SIGNING_STORE_URL: ${{ secrets.SIGNING_STORE_URL != '' }}
+          READY_MATCH_PASSWORD_NEXT: ${{ secrets.MATCH_PASSWORD_NEXT != '' }}
+          READY_SIGNING_CERTIFICATE_ID: ${{ secrets.SIGNING_CERTIFICATE_ID != '' }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for field in ${!READY_@}; do
+            if [[ "${!field}" != "true" ]]; then
+              missing+=("${field#READY_}")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing Actions secrets: ${missing[*]}"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
