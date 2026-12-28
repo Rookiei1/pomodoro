@@ -61,6 +61,8 @@ class ReleaseCertificateExtractionTests(unittest.TestCase):
         self.app.mkdir()
         info = {
             "CFBundleIdentifier": verify_release.BUNDLE_ID,
+            "TimelineAccessGroup": "LOCALTEST1.com.rookiei1.pomodoro.timeline",
+            "NSSupportsLiveActivities": True,
             "CFBundlePackageType": "APPL",
             "DTPlatformName": "iphoneos",
             "CFBundleShortVersionString": "1.0.0",
@@ -75,6 +77,7 @@ class ReleaseCertificateExtractionTests(unittest.TestCase):
         self.extracted_certificate = self.profile_certificate
         self.entitlements = {
             "application-identifier": "LOCALTEST1." + verify_release.BUNDLE_ID,
+            "keychain-access-groups": ["LOCALTEST1.com.rookiei1.pomodoro.timeline"],
             "com.apple.developer.team-identifier": "LOCALTEST1",
             "get-task-allow": False,
         }
@@ -83,7 +86,7 @@ class ReleaseCertificateExtractionTests(unittest.TestCase):
             "ApplicationIdentifierPrefix": ["LOCALTEST1"],
             "Platform": ["iOS"],
             "ExpirationDate": dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1),
-            "Entitlements": self.entitlements,
+            "Entitlements": dict(self.entitlements, **{"keychain-access-groups": ["LOCALTEST1.*"]}),
             "DeveloperCertificates": [self.profile_certificate],
         }
 
@@ -107,6 +110,32 @@ class ReleaseCertificateExtractionTests(unittest.TestCase):
     def verify_fixture(self):
         with patch.object(verify_release, "command", side_effect=self.fake_command), contextlib.redirect_stdout(io.StringIO()):
             verify_release.verify_app(self.app, "LOCALTEST1", "1.0.0", "1", "Offline fixture")
+
+    def test_missing_extension(self):
+        with self.assertRaisesRegex(RuntimeError, "expected only PomodoroWidgets"):
+            verify_release.verify_package(self.app, "LOCALTEST1", "1.0.0", "1", "Fixture")
+
+    def test_missing_group(self):
+        del self.entitlements["keychain-access-groups"]
+        with self.assertRaisesRegex(RuntimeError, "shared keychain group"):
+            self.verify_fixture()
+
+    def test_profile_denies_group(self):
+        self.profile["Entitlements"]["keychain-access-groups"] = ["OTHER.*"]
+        with self.assertRaisesRegex(RuntimeError, "does not allow"):
+            self.verify_fixture()
+
+    def test_widgetkit_identity_and_version(self):
+        info = plistlib.loads((self.app / "Info.plist").read_bytes())
+        info.update(CFBundlePackageType="XPC!", CFBundleIdentifier=verify_release.WIDGET_ID,
+                    NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"})
+        (self.app / "Info.plist").write_bytes(plistlib.dumps(info))
+        for record in (self.entitlements, self.profile["Entitlements"]):
+            record["application-identifier"] = "LOCALTEST1." + verify_release.WIDGET_ID
+        with patch.object(verify_release, "command", side_effect=self.fake_command), contextlib.redirect_stdout(io.StringIO()):
+            verify_release.verify_app(self.app, "LOCALTEST1", "1.0.0", "1", "Widget", widget=True)
+            with self.assertRaisesRegex(RuntimeError, "CFBundleVersion"):
+                verify_release.verify_app(self.app, "LOCALTEST1", "1.0.0", "2", "Widget", widget=True)
 
     def test_old_separated_optional_prefix_is_a_code_path(self):
         with self.assertRaisesRegex(RuntimeError, "signer: No such file"):

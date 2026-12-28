@@ -1,0 +1,55 @@
+name: Verify release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "fastlane/Fastfile"
+      - "ci/signing_identity.rb"
+      - "ci/verify_release.py"
+      - "ci/test_profile_certificates.rb"
+      - "ci/test_release_plists.py"
+      - ".github/workflows/verify-release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+      - name: Validate packaging and signing scripts with offline fixtures
+        run: |
+          set -euo pipefail
+          ruby -c fastlane/Fastfile
+          bundle exec ruby ci/test_profile_certificates.rb
+          python3 ci/test_release_plists.py
+          bundle exec fastlane lanes
+      - name: Compile device code and check the embedded widget without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Pomodoro.xcodeproj -scheme Pomodoro -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/check \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+          app=build/check/Build/Products/Release-iphoneos/Pomodoro.app
+          widget="$app/PlugIns/PomodoroWidgets.appex"
+          test -x "$app/Pomodoro"
+          test -x "$widget/PomodoroWidgets"
+          test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.rookiei1.pomodoro.widgets
+          for key in CFBundleVersion CFBundleShortVersionString TimelineAccessGroup; do
+            test "$(plutil -extract "$key" raw "$app/Info.plist")" = "$(plutil -extract "$key" raw "$widget/Info.plist")"
+          done

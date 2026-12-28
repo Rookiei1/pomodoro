@@ -8,7 +8,9 @@ default_platform(:ios)
 # come from GitHub Actions secrets. This file does not contain them.
 
 APP_BUNDLE_ID = "com.rookiei1.pomodoro"
-APP_SKU = "pomodoro-iphone-001"
+WIDGET_BUNDLE_ID = "#{APP_BUNDLE_ID}.widgets"
+BUNDLES = { APP_BUNDLE_ID => "Pomodoro", WIDGET_BUNDLE_ID => "Pomodoro Widgets" }.freeze
+APPLE_TEAM = "NGV55K28X8"
 MATCH_BRANCH = "signing-assets-v2"
 PROJECT_ROOT = File.expand_path("..", File.dirname(__FILE__))
 require File.join(PROJECT_ROOT, "ci", "signing_identity")
@@ -52,71 +54,30 @@ platform :ios do
   end
 
   private_lane :registration_report do
-    bundle = apple_call { Spaceship::ConnectAPI::BundleId.find(APP_BUNDLE_ID) }
+    absent = BUNDLES.reject do |identifier, _|
+      apple_call { Spaceship::ConnectAPI::BundleId.find(identifier) }
+    end
     app = apple_call { Spaceship::ConnectAPI::App.find(APP_BUNDLE_ID) }
-    missing = []
-    if bundle.nil?
-      missing << "Developer App ID 未注册。打开 https://developer.apple.com/account/resources/identifiers/list → ＋ → App IDs → App → Continue。Description：Pomodoro。Bundle ID：Explicit，com.rookiei1.pomodoro。Capabilities：不额外勾选付费能力。Register 后列表里能看到这条。"
+    missing = absent.map { |identifier, name| "Missing explicit iOS App ID #{name} (#{identifier}). Run bootstrap to register it." }
+    unless app
+      missing << "在 https://appstoreconnect.apple.com/apps 新建应用，平台 iOS，名称 极简番茄钟 Pomodoro，主要语言 简体中文，Bundle ID #{APP_BUNDLE_ID}，SKU pomodoro-iphone-001。"
     end
-    if app.nil?
-      missing << "App Store Connect 应用记录未创建。打开 https://appstoreconnect.apple.com/apps → ＋ → New App。平台 iOS；名称 极简番茄钟 Pomodoro（若重名可用 专注番茄钟 - 极简专注计时）；主要语言 简体中文；Bundle ID com.rookiei1.pomodoro；SKU pomodoro-iphone-001。创建后应用出现在当前团队列表。Developer App ID 不能代替这份记录。"
-    end
-    { bundle: bundle, app: app, missing: missing }
+    append_summary(missing.join("\n")) unless missing.empty?
+    { app: app, absent: absent, missing: missing }
   end
 
-  private_lane :ensure_registration do |options|
-    report = registration_report
-    if report[:bundle].nil?
-      apple_call do
-        Spaceship::ConnectAPI::BundleId.create(
-          name: "Pomodoro",
-          platform: "IOS",
-          identifier: APP_BUNDLE_ID
-        )
-      end
-      append_summary("Created Developer App ID `#{APP_BUNDLE_ID}` with no extra capabilities.")
-    end
-    if report[:app].nil?
-      created_name = nil
-      ["极简番茄钟 Pomodoro", "专注番茄钟 - 极简专注计时", "Pomodoro 番茄钟"].each do |name|
-        begin
-          apple_call do
-            produce(
-              api_key: options.fetch(:api_key),
-              app_identifier: APP_BUNDLE_ID,
-              app_name: name,
-              language: "zh-Hans",
-              app_version: "1.0.0",
-              sku: APP_SKU,
-              platforms: ["ios"],
-              skip_devcenter: true
-            )
-          end
-          created_name = name
-          break
-        rescue => error
-          raise_if_agreement(error)
-          UI.important("Could not create App Store Connect record named #{name}.")
-        end
-      end
-      if created_name.nil?
-        UI.user_error!("App Store Connect 记录仍未创建。请到 https://appstoreconnect.apple.com/apps 手动新建：平台 iOS，名称 极简番茄钟 Pomodoro 或 专注番茄钟 - 极简专注计时，语言简体中文，Bundle ID #{APP_BUNDLE_ID}，SKU #{APP_SKU}。")
-      end
-      append_summary("Created App Store Connect record `#{created_name}` / `#{APP_SKU}`.")
-    end
-  end
-
-  desc "Read Apple registration and the existing signing identity. Do not create or upload."
+  desc "Inspect Apple IDs, app record and existing identity without changing Apple or the signing store."
   lane :diagnose do
     api_key = apple_api
     report = registration_report
     identity = install_existing_identity(api_key: api_key)
-    if report[:missing].empty?
-      append_summary("### Diagnosis passed\n- Bundle ID `#{APP_BUNDLE_ID}`\n- App Store Connect app `#{report[:app].id}`\n- Existing distribution identity for Team `#{identity[:team_id]}` decrypted and matched. No certificate was created.")
-      UI.success("Read-only diagnosis passed.")
-    else
-      append_summary("### Registration still required\n" + report[:missing].map { |item| "- #{item}" }.join("\n"))
-      UI.user_error!("Registration is incomplete:\n" + report[:missing].join("\n"))
+    UI.user_error!(report[:missing].join("\n")) unless report[:missing].empty?
+    append_summary("Both App IDs, the App Store Connect record and the existing Team #{identity[:team_id]} identity were verified.")
+    begin
+      recent = Spaceship::ConnectAPI::Build.all(app_id: report[:app].id, platform: "IOS", limit: 1).first
+      append_summary("Latest iOS build #{recent.app_version} (#{recent.version}): #{recent.processing_state}") if recent
+    rescue StandardError
+      UI.important("Could not query the latest build. Check TestFlight before retrying an upload.")
     end
   end
 
@@ -155,6 +116,7 @@ platform :ios do
         apple_certificate: remote.certificate_content,
         keychain: keychain_path
       )
+      UI.user_error!("Signing identity belongs to a different Team") unless identity[:team_id] == APPLE_TEAM
       append_summary("### Existing identity verified\nThe saved distribution certificate decrypted, matched Apple's current certificate and private key, and passed a codesign probe. No certificate was created, renewed or revoked.")
       identity
     ensure
@@ -163,43 +125,58 @@ platform :ios do
   end
 
   private_lane :prepare_app_profile do |options|
+    identifier = options.fetch(:identifier)
     identity = options.fetch(:identity)
     directory = File.join(ENV.fetch("RUNNER_TEMP", Dir.tmpdir), "pomodoro-profile")
     FileUtils.mkdir_p(directory, mode: 0o700)
     get_provisioning_profile(
       api_key: options.fetch(:api_key),
-      app_identifier: APP_BUNDLE_ID,
+      app_identifier: identifier,
+      readonly: options.fetch(:readonly),
       platform: "ios",
       cert_id: ENV.fetch("SIGNING_CERTIFICATE_ID"),
-      force: false,
       skip_certificate_verification: false,
       skip_install: true,
       output_path: directory,
-      filename: "Pomodoro.mobileprovision"
+      filename: "#{identifier}.mobileprovision"
     )
     path = lane_context[SharedValues::SIGH_PROFILE_PATH]
     UI.user_error!("App Store profile was not written") if path.to_s.empty? || !File.file?(path)
-    profile = PomodoroSigning.verify_profile(path: path, bundle_id: APP_BUNDLE_ID, identity: identity)
+    profile = PomodoroSigning.verify_profile(path: path, bundle_id: identifier, identity: identity)
+    allowed = profile.fetch("Entitlements").fetch("keychain-access-groups", [])
+    unless allowed.include?("#{APPLE_TEAM}.*") || allowed.include?("#{APPLE_TEAM}.#{APP_BUNDLE_ID}.timeline")
+      UI.user_error!("Profile for #{identifier} does not permit the timeline keychain group.")
+    end
     FastlaneCore::ProvisioningProfile.install(path)
-    append_summary("### App profile ready\nProfile prepared for `#{APP_BUNDLE_ID}` with the existing certificate. No new certificate was created.")
-    { team_id: identity.fetch(:team_id), fingerprint: identity.fetch(:fingerprint), profile_name: profile.fetch("Name") }
+    append_summary("App Store profile verified for #{identifier}.")
+    profile.fetch("Name")
   end
 
-  desc "Create this app's App ID and profile if needed, using the existing certificate."
+  desc "Register missing explicit App IDs and prepare both App Store profiles using the existing identity."
   lane :bootstrap do
     api_key = apple_api
-    ensure_registration(api_key: api_key)
+    report = registration_report
     identity = install_existing_identity(api_key: api_key)
-    prepare_app_profile(api_key: api_key, identity: identity)
-    UI.success("Bootstrap finished. Nothing was uploaded and no certificate was created.")
+    report[:absent].each do |identifier, name|
+      apple_call { Spaceship::ConnectAPI::BundleId.create(name: name, platform: "IOS", identifier: identifier) }
+      append_summary("Registered iOS App ID #{identifier}.")
+    end
+    UI.user_error!(report[:missing].last) unless report[:app]
+    BUNDLES.each_key do |identifier|
+      prepare_app_profile(api_key: api_key, identity: identity, identifier: identifier, readonly: false)
+    end
+    UI.success("Both profiles installed. No build uploaded or certificate created.")
   end
 
-  desc "Sign the iPhone app with the existing identity and upload to TestFlight."
+  desc "Verify both targets, sign with existing profiles and upload to TestFlight."
   lane :release_testflight do
     api_key = apple_api
-    ensure_registration(api_key: api_key)
-    identity = install_existing_identity(api_key: api_key)
-    signing = prepare_app_profile(api_key: api_key, identity: identity)
+    report = registration_report
+    UI.user_error!(report[:missing].join("\n")) unless report[:missing].empty?
+    signing = install_existing_identity(api_key: api_key)
+    profiles = BUNDLES.keys.to_h do |identifier|
+      [identifier, prepare_app_profile(api_key: api_key, identity: signing, identifier: identifier, readonly: true)]
+    end
 
     project_path = File.join(PROJECT_ROOT, "Pomodoro.xcodeproj")
     archive_path = File.join(PROJECT_ROOT, "build", "Pomodoro.xcarchive")
@@ -211,18 +188,22 @@ platform :ios do
       version: version,
       initial_build_number: 0
     )
-    build_number = [latest.to_i + 1, ENV.fetch("GITHUB_RUN_NUMBER", "1").to_i].max
+    run_floor = ENV.fetch("GITHUB_RUN_NUMBER", "1").to_i * 100 + ENV.fetch("GITHUB_RUN_ATTEMPT", "1").to_i
+    build_number = [latest.to_i + 1, run_floor].max
     xcargs = {
       "DEVELOPMENT_TEAM" => signing[:team_id],
       "CURRENT_PROJECT_VERSION" => build_number.to_s,
       "CODE_SIGN_STYLE" => "Manual",
       "CODE_SIGN_IDENTITY" => signing[:fingerprint],
-      "POMODORO_PROFILE" => signing[:profile_name]
+      "POMODORO_PROFILE" => profiles.fetch(APP_BUNDLE_ID),
+      "POMODORO_WIDGET_PROFILE" => profiles.fetch(WIDGET_BUNDLE_ID)
     }.map { |key, value| "#{key}=#{value.shellescape}" }.join(" ")
 
     build_app(
       project: project_path,
       scheme: "Pomodoro",
+      configuration: "Release",
+      destination: "generic/platform=iOS",
       clean: true,
       export_method: "app-store",
       archive_path: archive_path,
@@ -235,9 +216,8 @@ platform :ios do
         signingStyle: "manual",
         signingCertificate: signing[:fingerprint],
         teamID: signing[:team_id],
-        provisioningProfiles: {
-          APP_BUNDLE_ID => signing[:profile_name]
-        }
+        manageAppVersionAndBuildNumber: false,
+        provisioningProfiles: profiles
       }
     )
 
@@ -255,8 +235,25 @@ platform :ios do
       api_key: fresh_api_key,
       app_identifier: APP_BUNDLE_ID,
       ipa: File.join(ipa_directory, "Pomodoro.ipa"),
+      distribute_external: false,
       skip_waiting_for_build_processing: false
     )
-    append_summary("### TestFlight upload complete\nVersion #{version}, build #{build_number}. This is not App Store release.")
+    append_summary("Upload returned for #{version} (#{build_number}). Checking Apple's build record.")
+    apple_api
+    build = Spaceship::ConnectAPI::Build.all(
+      app_id: report[:app].id, version: version, build_number: build_number.to_s, platform: "IOS"
+    ).first
+    UI.user_error!("Uploaded build not visible yet. Run diagnose before any retry.") unless build
+    detail = build.build_beta_detail
+    append_summary("Processing: #{build.processing_state}. Internal: #{detail&.internal_build_state}. External: #{detail&.external_build_state}.")
+    UI.user_error!("Check TestFlight processing before retrying.") unless build.processing_state == "VALID"
+    UI.user_error!("Review export compliance in TestFlight.") if detail && build.missing_export_compliance?
+    begin
+      groups = report[:app].get_beta_groups.select(&:is_internal_group)
+      linked = groups.count { |group| group.fetch_builds.any? { |item| item.id == build.id } }
+      append_summary("Internal groups associated with this build: #{linked} of #{groups.length}. No tester invitations sent.")
+    rescue StandardError
+      append_summary("Group access could not be verified. Check App Store Connect → TestFlight.")
+    end
   end
 end
