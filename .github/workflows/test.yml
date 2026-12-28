@@ -17,18 +17,23 @@ on:
       - "RELEASE.md"
       - "项目说明.md"
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Use the Intel simulator pool when Apple silicon runners are busy
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: pomodoro-tests-${{ github.ref }}
+  group: pomodoro-tests-${{ github.ref }}-${{ inputs.intel && 'intel' || 'arm' }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Unit tests on iOS Simulator
-    runs-on: macos-15
+    runs-on: ${{ inputs.intel && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - name: Checkout
